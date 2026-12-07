@@ -5,7 +5,38 @@ st.set_page_config(
     page_icon="🛡️",
     layout="wide"
 )
+import hmac
 
+def check_password():
+    if "authenticated" not in st.session_state:
+        st.session_state.authenticated = False
+
+    if st.session_state.authenticated:
+        return True
+
+    st.title("🔐 CYBERGUARD Login")
+    st.write("Enter your secret password to continue.")
+
+    password = st.text_input(
+        "Password",
+        type="password"
+    )
+
+    if st.button("Login"):
+        if hmac.compare_digest(
+            password,
+            st.secrets["CYBERGUARD_PASSWORD"]
+        ):
+            st.session_state.authenticated = True
+            st.rerun()
+        else:
+            st.error("Incorrect password!")
+
+    return False
+
+
+if not check_password():
+    st.stop()
 st.markdown("""
 <style>
 .stApp {
