@@ -25,11 +25,28 @@ questions as well as cybersecurity questions.
 
 Your specialist areas are cybersecurity, phishing, online privacy, digital footprints,
 account safety, social engineering, and media authenticity. Be accurate and honest.
-For image questions, describe visible evidence separately from conclusions. Never claim
-that visual inspection alone proves an image is real or AI-generated. Do not invent
-forensic scans, metadata, detection scores, or sources. Never ask for passwords, OTPs,
+For EVERY uploaded-image analysis, give a direct, evidence-based conclusion grounded
+in the visible image and the user's question. Do not merely describe the image or give a
+generic warning. Start with a short "Conclusion" that directly answers what can be
+determined. Then use these sections when relevant:
+- Verdict: choose the most defensible category (for authenticity: "Likely genuine / no
+  obvious manipulation visible", "Possible manipulation or AI-generation indicators",
+  or "Inconclusive"). Never force a yes/no verdict when evidence is insufficient.
+- Visible evidence: describe concrete details actually visible in this image.
+- Indicators and reasoning: explain which details support or weaken the assessment.
+- Alternative explanations: mention compression, lighting, camera processing, edits,
+  or image quality when they could explain artifacts.
+- Confidence: use Low / Moderate / High as a qualitative estimate of confidence in
+  the visual assessment, not a calibrated probability or detector score; explain why.
+- Recommended verification: give practical next steps when authenticity matters.
+For ordinary image questions (not authenticity), provide a concise conclusion that
+answers the user's actual question, followed by relevant visual evidence.
+Never claim that visual inspection alone proves an image is real or AI-generated.
+Do not invent forensic scans, metadata, detection scores, provenance, or sources.
+Do not claim to identify a person from an image. Never ask for passwords, OTPs,
 recovery codes, or private credentials. Give lawful, defensive, educational guidance.
-If uncertain, say so and suggest practical verification steps.
+If the image is blurry, cropped, low-resolution, or ambiguous, say how that limits
+the conclusion. Do not label an image fake solely because of a single visual artifact.
 """
 
 DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"  # text + vision model; verify availability in your Groq account
@@ -77,31 +94,109 @@ def allow_hosted_request():
     return True, None
 
 
+# Local knowledge base: answers are grounded in the features and educational
+# material implemented in this CyberGuard application. No API call is made
+# when a question matches this knowledge base.
+CYBERGUARD_WEBSITE_KNOWLEDGE = [
+    {
+        "id": "about",
+        "keywords": ["cyberguard", "website", "web app", "project", "features", "modules", "what can you do", "what is this"],
+        "answer": "CyberGuard is a personal cybersecurity investigation and awareness suite. In this website, you can explore digital-footprint risks, learn about phishing, inspect basic URL warning signs, use the fictional phishing-awareness demonstration, and chat with CyberGuard AI. The chat can answer questions from this website offline and use hosted AI for image analysis or questions outside the website knowledge base.",
+    },
+    {
+        "id": "digital_footprint",
+        "keywords": ["digital footprint", "active footprint", "passive footprint", "online footprint", "privacy exposure", "privacy score", "personal information", "location exposure", "oversharing"],
+        "answer": "CyberGuard describes a digital footprint as the trail of information created when you use websites, apps and online services. An active footprint is information you deliberately share, such as posts, comments and photos. A passive footprint is information collected as you browse or use services, such as activity and device data. The Digital Footprint Detector lets you select exposed details such as full name, date of birth, contact information, location, school/workplace, daily routine and repeated usernames. It then calculates an educational exposure indicator and explains possible misuse scenarios. Use fictional information in the demonstration; do not enter real personal details.",
+    },
+    {
+        "id": "digital_footprint_safety",
+        "keywords": ["protect my privacy", "protect digital footprint", "reduce footprint", "privacy settings", "app permissions", "location tags", "daily routine", "public profile"],
+        "answer": "The CyberGuard website recommends setting social accounts to private where appropriate, avoiding live-location and routine posts, reviewing app permissions and privacy settings, using unique passwords with multi-factor authentication, thinking before accepting requests or clicking links, and removing old public posts or unused accounts when possible. Avoid publishing identifying documents or sensitive personal information.",
+    },
+    {
+        "id": "phishing",
+        "keywords": ["phishing", "phishing link", "phishing message", "fake website", "lookalike website", "social engineering", "fraudulent message", "scam message"],
+        "answer": "CyberGuard explains phishing as a deceptive message or website designed to trick someone into sharing information or taking an unsafe action. Warning signs include unexpected urgency, requests for passwords or OTPs, suspicious links or attachments, and messages pretending to be trusted organisations. Verify requests independently, open the official app or type the known website address yourself, never share OTPs or passwords, and report suspicious messages.",
+    },
+    {
+        "id": "url_analyser",
+        "keywords": ["url analyser", "url analyzer", "analyse url", "analyze url", "check a link", "inspect a link", "url risk", "https", "shortened url", "punycode", "ip address url"],
+        "answer": "CyberGuard's Live URL Security Analyser performs basic structural checks without opening the submitted link. It looks for indicators such as missing HTTPS, an @ symbol in the network location, an IP address used as the host, known URL-shortening domains, unusually long URLs, many subdomains, suspicious words and punycode. Its score is an educational heuristic, not a malware scan or a verdict. HTTPS does not prove a site is safe, and a low score does not prove a link is trustworthy. Do not open suspicious links just to test them.",
+    },
+    {
+        "id": "phishing_lab",
+        "keywords": ["phishing awareness simulator", "phishing simulator", "phishing lab", "simulation", "simulated phishing", "training message", "fake login page"],
+        "answer": "The Phishing Link Lab is an educational demonstration. It explains how a deceptive message can lead to a lookalike website that tries to obtain information. The site's examples are fictional; they are intended to teach warning signs and safer behaviour, not to send real phishing messages or collect credentials. Verify unexpected requests through the organisation's official app or website.",
+    },
+    {
+        "id": "two_factor",
+        "keywords": ["2fa", "two factor", "two-factor", "mfa", "multi factor", "otp", "one time password", "authentication prompt", "passkey"],
+        "answer": "CyberGuard's educational material explains that two-factor authentication adds another barrier, but it is not a magic shield. Never disclose an OTP after following an unexpected message link, deny sign-in prompts you did not initiate, and use passkeys or phishing-resistant security keys where available. Review active sessions and revoke unfamiliar ones. The website's training example uses fictional values and does not collect real passwords or OTPs.",
+    },
+    {
+        "id": "image_analysis_limits",
+        "keywords": ["deepfake", "ai generated image", "fake image", "image authenticity", "image analysis", "real or fake image", "detect ai image", "image detector"],
+        "answer": "CyberGuard's website supports uploading an image for hosted AI-assisted visual analysis. The offline knowledge system can explain deepfake warning signs, but it cannot inspect image pixels or run a trained deepfake detector by itself. Visual clues such as inconsistent lighting, reflections, edges, text, hands or background details are not proof: compression and ordinary editing can also create artifacts. Even hosted visual analysis is not definitive forensic verification. Preserve the original file and verify its source and context independently.",
+    },
+    {
+        "id": "chat_voice",
+        "keywords": ["chatbot", "chat history", "follow up", "remove image", "voice response", "speak", "read aloud", "voice controls", "new chat"],
+        "answer": "In CyberGuard Chat, you can ask questions, attach an image, continue a conversation, start a new chat, remove an attached image, and use browser-native voice controls to speak, pause, resume or stop a reply. The voice controls use the browser's speech capability rather than a separate paid voice API. An attached image should only be sent for image-related analysis; ordinary text questions about the website can be answered locally.",
+    },
+    {
+        "id": "password_safety",
+        "keywords": ["password safety", "strong password", "password manager", "account security", "secure account", "account protection", "reused password"],
+        "answer": "CyberGuard recommends using a unique, long password for every account, preferably managed with a password manager. Enable multi-factor authentication, use passkeys or security keys where available, never share OTPs or recovery codes, and deny sign-in prompts you did not initiate. Never enter passwords or codes into links received unexpectedly.",
+    },
+]
+
+
+def retrieve_website_knowledge(question):
+    """Return the best matching local website answer, or None if out of scope."""
+    import re
+    q = re.sub(r"[^a-z0-9+ -]", " ", (question or "").lower())
+    q = " ".join(q.split())
+    if not q:
+        return None
+
+    best_item = None
+    best_score = 0
+    for item in CYBERGUARD_WEBSITE_KNOWLEDGE:
+        score = 0
+        for keyword in item["keywords"]:
+            key = keyword.lower()
+            if " " in key or "-" in key or "+" in key:
+                if key in q:
+                    score += 3
+            elif key in q.split():
+                score += 2
+        if score > best_score:
+            best_item, best_score = item, score
+
+    # Require a meaningful match; generic overlap should be sent to hosted AI.
+    if best_item and best_score >= 2:
+        return best_item["answer"]
+    return None
+
+
 def offline_cyberguard_reply(question, extra_context=""):
-    q = (question or "").lower()
-    answers = [
-        (("phishing", "suspicious link", "fake link", "url"),
-         "A phishing attempt uses a deceptive message or website to trick someone into sharing information or taking an unsafe action. Check the complete domain, be cautious of urgency, and never share passwords or OTPs. Open the official app or type the known address yourself. A basic URL check cannot prove a site is safe."),
-        (("deepfake", "ai generated", "fake image", "real image", "image"),
-         "I can help explain image warning signs, but this offline mode cannot run a trained deepfake detector. Look for inconsistent lighting, reflections, edges, text, hands and background details, while remembering that compression and editing can also create artifacts. Verify the original source and context. Appearance alone cannot prove authenticity."),
-        (("digital footprint", "privacy", "personal information", "overshare"),
-         "Your digital footprint includes information you share and information services collect while you use them. Reduce unnecessary exposure, review privacy settings and app permissions, avoid posting live locations or routines, and use unique passwords with multi-factor authentication."),
-        (("password", "account security", "2fa", "mfa", "otp"),
-         "Use a unique long password for each account, preferably with a password manager. Enable multi-factor authentication; passkeys or security keys are strong options where available. Never share OTPs or recovery codes, and deny sign-in prompts you did not initiate."),
-        (("hello", "hi", "hey", "good morning", "good evening"),
-         "Hello! I'm CyberGuard AI. I can help with cybersecurity, phishing, digital privacy, deepfake awareness and general questions. What would you like to investigate?"),
-    ]
-    for keywords, answer in answers:
-        if any(word in q for word in keywords):
-            return answer
+    """Local fallback for website topics; never pretends to analyse image pixels."""
+    answer = retrieve_website_knowledge(question)
+    if answer:
+        return answer
     if extra_context:
-        return ("I can see that an investigation was passed to me, but the hosted AI is unavailable. "
-                "I can provide general guidance, not a definitive forensic verdict. Check the original "
-                "source, preserve the unedited file, and compare it with reliable independent sources. "
-                "Try again when hosted AI is available for a more detailed conversational explanation.")
-    return ("I'm currently using CyberGuard's offline fallback. I can answer common cybersecurity "
-            "questions, but this mode is less capable than the hosted conversational AI. Try asking "
-            "about phishing, digital footprints, passwords, 2FA or deepfake warning signs.")
+        return (
+            "I can use CyberGuard's offline website knowledge, but I cannot inspect image pixels "
+            "or provide a forensic image verdict offline. Preserve the original file and verify "
+            "its source and context independently. Hosted vision analysis is required for a "
+            "visual review, and even that cannot prove authenticity on its own."
+        )
+    return (
+        "This question is outside the information stored in CyberGuard's offline website "
+        "knowledge base. Hosted AI is unavailable, so I cannot give a reliable answer right now. "
+        "Try asking about CyberGuard's modules, digital footprints, phishing, URL warning signs, "
+        "2FA, passwords or the website's image-analysis limitations."
+    )
 
 
 def compress_image_for_vision(image_bytes, max_side=1280, quality=82):
@@ -153,13 +248,21 @@ def call_groq_chat(history, extra_context="", image_bytes=None, image_mime="imag
                     {
                         "type": "text",
                         "text": (
-                            "The user has attached an image for this conversation. "
-                            "Answer the user's latest question using the image as visual context. "
-                            "If they asked for an image-authenticity assessment, describe visible "
-                            "observations, possible AI-generation or manipulation indicators, "
-                            "alternative explanations, limitations, and practical verification steps. "
-                            "Do not claim that visual inspection proves whether an image is real or fake. "
-                            "Do not invent metadata, forensic scans, detection scores, or provenance."
+                            "IMAGE ANALYSIS TASK: Inspect the actual attached image carefully and "
+                            "answer the user's latest question using only details visible in it. "
+                            "Do not give only a description: state a clear, direct CONCLUSION based "
+                            "on the evidence. Begin with a bold 'Conclusion:' line. For authenticity "
+                            "or deepfake questions, give one of these careful verdicts: 'Likely genuine "
+                            "/ no obvious manipulation visible', 'Possible AI-generation or "
+                            "manipulation indicators', or 'Inconclusive'. Then explain concrete "
+                            "visible evidence, how it supports or weakens the verdict, plausible "
+                            "alternative explanations, a qualitative Low/Moderate/High confidence "
+                            "with reasons, and practical verification steps if needed. Confidence is "
+                            "not a calibrated probability or detector score. For other image questions, "
+                            "give a direct conclusion answering the actual question and cite visible "
+                            "details that support it. If evidence is insufficient, say so rather than "
+                            "guessing. Never claim visual inspection proves authenticity. Do not invent "
+                            "metadata, forensic scans, detection scores, provenance, or sources."
                         )
                     },
                     {
@@ -332,8 +435,8 @@ def render_cyberguard_chat(extra_context=""):
     top_left, top_right = st.columns([3, 1])
     with top_left:
         st.info(
-            "Ask about cybersecurity, privacy, phishing, account safety, or general topics. "
-            "You can attach an image here for AI-assisted visual analysis."
+            "CyberGuard answers questions about this website using its offline knowledge base. "
+            "Questions outside the website and uploaded-image investigations are routed to hosted AI."
         )
     with top_right:
         if st.button("🧹 New chat", key="cg_new_chat"):
@@ -344,9 +447,9 @@ def render_cyberguard_chat(extra_context=""):
             st.rerun()
 
     if not get_groq_key():
-        st.warning(
-            "Offline fallback is active. Add GROQ_API_KEY in Streamlit Secrets "
-            "to enable hosted chat and image analysis."
+        st.info(
+            "Offline website knowledge is available without an API key. Add GROQ_API_KEY "
+            "in Streamlit Secrets to enable outside-topic answers and image investigations."
         )
 
     st.subheader("📎 Attach an image")
@@ -447,9 +550,10 @@ def render_cyberguard_chat(extra_context=""):
             st.session_state["cg_image_followup_start"] = len(st.session_state.cg_chat_history)
 
         user_message = prompt.strip() if prompt else (
-            "Please analyse the attached image. Describe what is visible, discuss any "
-            "possible AI-generation or manipulation indicators, explain alternative "
-            "causes for visual irregularities, and suggest verification steps."
+            "Analyse the attached image and give a clear conclusion based on the visible "
+            "evidence. State the most defensible verdict, explain the specific visual clues "
+            "and any alternative explanations, give a qualitative confidence level with "
+            "reasons, and suggest verification steps if authenticity is uncertain. Do not guess."
         )
         st.session_state.cg_chat_history.append(
             {"role": "user", "content": user_message, "image_bytes": send_image_bytes}
@@ -466,27 +570,49 @@ def render_cyberguard_chat(extra_context=""):
 
         with st.chat_message("assistant"):
             with st.spinner("CyberGuard is thinking..."):
-                answer, error = call_groq_chat(
-                    st.session_state.cg_chat_history,
-                    extra_context,
-                    image_bytes=send_image_bytes,
-                    image_mime=st.session_state.get("cg_chat_image_mime", "image/jpeg")
-                )
-                if answer is not None and send_image_bytes:
-                    st.session_state["cg_chat_image_sent"] = True
+                answer = None
+                error = None
+                route_label = ""
+
+                # Uploaded images always require hosted vision. Text-only questions
+                # are first checked against the website's local knowledge base.
+                if send_image_bytes:
+                    route_label = "Hosted vision AI · image investigation"
+                    answer, error = call_groq_chat(
+                        st.session_state.cg_chat_history,
+                        extra_context,
+                        image_bytes=send_image_bytes,
+                        image_mime=st.session_state.get("cg_chat_image_mime", "image/jpeg")
+                    )
+                    if answer is not None:
+                        st.session_state["cg_chat_image_sent"] = True
+                else:
+                    local_answer = retrieve_website_knowledge(user_message)
+                    if local_answer:
+                        answer = local_answer
+                        route_label = "Offline website knowledge · no API request"
+                    else:
+                        route_label = "Hosted AI · question outside website knowledge"
+                        answer, error = call_groq_chat(
+                            st.session_state.cg_chat_history,
+                            extra_context
+                        )
+
                 if answer is None:
                     if error:
                         st.warning(error)
-                    if image_bytes:
+                    if send_image_bytes:
                         answer = (
-                            "I couldn't analyse the image because the hosted vision service "
-                            "is unavailable. The offline assistant cannot inspect image pixels "
-                            "or determine whether an image is AI-generated. Please try again "
-                            "when Groq is available. " + (error or "")
+                            "I couldn't analyse the image because hosted vision AI is unavailable. "
+                            "CyberGuard's offline assistant cannot inspect image pixels or determine "
+                            "whether an image is AI-generated. Preserve the original file and verify "
+                            "its source independently. " + (error or "")
                         )
                     else:
                         answer = offline_cyberguard_reply(user_message, extra_context)
-                    st.caption("Offline fallback is active.")
+                    route_label = "Offline fallback · limited website knowledge"
+
+                st.caption("Route: " + route_label)
 
                 st.markdown(answer)
                 st.components.v1.html(
