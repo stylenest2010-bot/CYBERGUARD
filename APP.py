@@ -123,6 +123,10 @@ def call_groq_chat(history, extra_context="", image_bytes=None, image_mime="imag
     if not api_key:
         return None, "GROQ_API_KEY is not configured."
 
+    allowed, limit_message = allow_hosted_request()
+    if not allowed:
+        return None, limit_message
+
     messages = [{"role": "system", "content": CYBERGUARD_SYSTEM_PROMPT}]
 
     if extra_context:
@@ -292,7 +296,18 @@ def _voice_controls_html(text, auto_speak=False):
 def _clear_chat_image():
     st.session_state["cg_chat_image_bytes"] = None
     st.session_state["cg_chat_image_name"] = ""
+    st.session_state["cg_chat_image_sent"] = False
     st.session_state["cg_chat_image_version"] = st.session_state.get("cg_chat_image_version", 0) + 1
+
+
+def _end_image_followup():
+    """Remove the image and all chat turns belonging to its follow-up session."""
+    history = st.session_state.get("cg_chat_history", [])
+    start = st.session_state.get("cg_image_followup_start")
+    if isinstance(start, int):
+        st.session_state.cg_chat_history = history[:start]
+    st.session_state["cg_image_followup_start"] = None
+    _clear_chat_image()
 
 
 def render_cyberguard_chat(extra_context=""):
@@ -307,6 +322,10 @@ def render_cyberguard_chat(extra_context=""):
         st.session_state.cg_chat_image_bytes = None
     if "cg_chat_image_version" not in st.session_state:
         st.session_state.cg_chat_image_version = 0
+    if "cg_chat_image_sent" not in st.session_state:
+        st.session_state.cg_chat_image_sent = False
+    if "cg_image_followup_start" not in st.session_state:
+        st.session_state.cg_image_followup_start = None
     if "cg_auto_speak" not in st.session_state:
         st.session_state.cg_auto_speak = False
 
@@ -320,6 +339,7 @@ def render_cyberguard_chat(extra_context=""):
         if st.button("🧹 New chat", key="cg_new_chat"):
             st.session_state.cg_chat_history = []
             st.session_state["cg_chat_context"] = ""
+            st.session_state["cg_image_followup_start"] = None
             _clear_chat_image()
             st.rerun()
 
@@ -344,6 +364,10 @@ def render_cyberguard_chat(extra_context=""):
         else:
             try:
                 prepared, width, height = compress_image_for_vision(raw_image)
+                previous_image = st.session_state.get("cg_chat_image_bytes")
+                if previous_image != prepared:
+                    st.session_state["cg_chat_image_sent"] = False
+                    st.session_state["cg_image_followup_start"] = None
                 st.session_state["cg_chat_image_bytes"] = prepared
                 st.session_state["cg_chat_image_name"] = uploaded.name
                 st.session_state["cg_chat_image_dimensions"] = (width, height)
@@ -371,9 +395,16 @@ def render_cyberguard_chat(extra_context=""):
             )
         with remove_col:
             st.button(
-                "✖ Remove",
+                "✖ Remove image",
                 key="cg_remove_chat_image",
                 on_click=_clear_chat_image
+            )
+        if st.session_state.get("cg_image_followup_start") is not None:
+            st.button(
+                "🧹 End image follow-up and clear its discussion",
+                key="cg_end_image_followup",
+                on_click=_end_image_followup,
+                help="Removes the attached image and the image-analysis/follow-up messages from the active chat. Earlier chat messages are kept."
             )
     else:
         st.caption("No image attached. You can still use CyberGuard as a normal chatbot.")
@@ -409,20 +440,26 @@ def render_cyberguard_chat(extra_context=""):
         )
 
     if prompt or analyse_image:
+        # Attach the actual image only for the first question about this upload.
+        send_image_bytes = image_bytes if image_bytes and not st.session_state.get("cg_chat_image_sent", False) else None
+
+        if send_image_bytes and st.session_state.get("cg_image_followup_start") is None:
+            st.session_state["cg_image_followup_start"] = len(st.session_state.cg_chat_history)
+
         user_message = prompt.strip() if prompt else (
             "Please analyse the attached image. Describe what is visible, discuss any "
             "possible AI-generation or manipulation indicators, explain alternative "
             "causes for visual irregularities, and suggest verification steps."
         )
         st.session_state.cg_chat_history.append(
-            {"role": "user", "content": user_message, "image_bytes": image_bytes}
+            {"role": "user", "content": user_message, "image_bytes": send_image_bytes}
         )
 
         with st.chat_message("user"):
             st.markdown(user_message)
-            if image_bytes:
+            if send_image_bytes:
                 st.image(
-                    image_bytes,
+                    send_image_bytes,
                     caption="Image attached to this message",
                     use_container_width=True
                 )
@@ -432,9 +469,11 @@ def render_cyberguard_chat(extra_context=""):
                 answer, error = call_groq_chat(
                     st.session_state.cg_chat_history,
                     extra_context,
-                    image_bytes=image_bytes,
+                    image_bytes=send_image_bytes,
                     image_mime=st.session_state.get("cg_chat_image_mime", "image/jpeg")
                 )
+                if answer is not None and send_image_bytes:
+                    st.session_state["cg_chat_image_sent"] = True
                 if answer is None:
                     if error:
                         st.warning(error)
